@@ -8,11 +8,13 @@ import android.os.SystemClock
 
 class EyeAccessibilityService : AccessibilityService() {
 
-    private var lastScan = 0L
+    private var lastClickTime = 0L
+
+    private val clickDelay = 1500L
 
     override fun onServiceConnected() {
         super.onServiceConnected()
-        saveLog("EYEX CONNECTED SUCCESSFULLY")
+        log("EyeX 1.2 connected")
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {
@@ -21,64 +23,51 @@ class EyeAccessibilityService : AccessibilityService() {
 
         val now = SystemClock.elapsedRealtime()
 
-        if (now - lastScan < 1200) return
-
-        lastScan = now
+        if (now - lastClickTime < clickDelay) return
 
         val root = rootInActiveWindow ?: return
 
-        val results = StringBuilder()
+        if (findExplicitRevealButton(root, 0)) {
+            lastClickTime = now
+            log("Explicit password visibility button activated")
+            return
+        }
 
-        results.append("\n========== EYEX SCAN ==========\n")
-        results.append("Package: ${event.packageName}\n")
-        results.append("Event: ${event.eventType}\n")
-
-        val found = scanTree(root, results, 0)
-
-        if (found) {
-            saveLog(results.toString())
+        if (findPasswordFields(root, 0)) {
+            lastClickTime = now
+            log("Password visibility candidate activated")
         }
     }
 
-    private fun scanTree(
+    private fun findExplicitRevealButton(
         node: AccessibilityNodeInfo,
-        output: StringBuilder,
         depth: Int
     ): Boolean {
 
-        if (depth > 20) return false
+        if (depth > 25) return false
 
-        var foundPassword = false
+        val description =
+            node.contentDescription?.toString()?.lowercase() ?: ""
 
-        if (node.isPassword) {
+        val text =
+            node.text?.toString()?.lowercase() ?: ""
 
-            foundPassword = true
+        val labels = "$description $text"
 
-            output.append("\nPASSWORD FIELD FOUND\n")
+        val revealLabels = listOf(
+            "show password",
+            "reveal password",
+            "show passcode",
+            "reveal password field",
+            "toggle password visibility",
+            "show text",
+            "password visibility"
+        )
 
-            output.append("Class: ${node.className}\n")
+        if (revealLabels.any { labels.contains(it) }) {
 
-            output.append("Resource ID: ${node.viewIdResourceName}\n")
-
-            output.append("Bounds: ${getBounds(node)}\n")
-
-            output.append("Clickable: ${node.isClickable}\n")
-
-            output.append("Editable: ${node.isEditable}\n")
-
-            output.append("Focused: ${node.isFocused}\n")
-
-            output.append("Password contents: NOT READ\n")
-
-            val parent = node.parent
-
-            if (parent != null) {
-
-                output.append("\n--- PARENT AND NEIGHBOURS ---\n")
-
-                inspectChildren(parent, output)
-
-                parent.recycle()
+            if (clickNodeOrParent(node)) {
+                return true
             }
         }
 
@@ -86,55 +75,183 @@ class EyeAccessibilityService : AccessibilityService() {
 
             val child = node.getChild(i) ?: continue
 
-            if (scanTree(child, output, depth + 1)) {
-                foundPassword = true
+            val found = findExplicitRevealButton(child, depth + 1)
+
+            child.recycle()
+
+            if (found) return true
+        }
+
+        return false
+    }
+
+    private fun findPasswordFields(
+        node: AccessibilityNodeInfo,
+        depth: Int
+    ): Boolean {
+
+        if (depth > 25) return false
+
+        if (node.isPassword && node.isVisibleToUser) {
+
+            if (findNearbyEyeButton(node)) {
+                return true
+            }
+        }
+
+        for (i in 0 until node.childCount) {
+
+            val child = node.getChild(i) ?: continue
+
+            val found = findPasswordFields(child, depth + 1)
+
+            child.recycle()
+
+            if (found) return true
+        }
+
+        return false
+    }
+
+    private fun findNearbyEyeButton(
+        password: AccessibilityNodeInfo
+    ): Boolean {
+
+        val passwordBounds = Rect()
+
+        password.getBoundsInScreen(passwordBounds)
+
+        val density = resources.displayMetrics.density
+
+        val maxDistance = (96 * density).toInt()
+
+        var ancestor: AccessibilityNodeInfo? = password.parent
+
+        var level = 0
+
+        while (ancestor != null && level < 4) {
+
+            for (i in 0 until ancestor.childCount) {
+
+                val candidate = ancestor.getChild(i) ?: continue
+
+                if (candidate == password) {
+                    candidate.recycle()
+                    continue
+                }
+
+                val bounds = Rect()
+
+                candidate.getBoundsInScreen(bounds)
+
+                val className =
+                    candidate.className?.toString()?.lowercase() ?: ""
+
+                val description =
+                    candidate.contentDescription?.toString()?.lowercase() ?: ""
+
+                val text =
+                    candidate.text?.toString()?.lowercase() ?: ""
+
+                val labels = "$description $text"
+
+                val isButton =
+                    candidate.isClickable ||
+                    candidate.isFocusable
+
+                val isButtonClass =
+                    className.contains("button") ||
+                    className.contains("imageview") ||
+                    className.contains("imagebutton")
+
+                val verticallyAligned =
+                    bounds.bottom >= passwordBounds.top &&
+                    bounds.top <= passwordBounds.bottom
+
+                val isToRight =
+                    bounds.left >= passwordBounds.right - (8 * density).toInt()
+
+                val closeEnough =
+                    bounds.left - passwordBounds.right <= maxDistance
+
+                val hasVisibilityHint =
+                    labels.contains("eye") ||
+                    labels.contains("visibility") ||
+                    labels.contains("visible") ||
+                    labels.contains("show")
+
+                val likelyEyeButton =
+                    isButton &&
+                    isButtonClass &&
+                    verticallyAligned &&
+                    isToRight &&
+                    closeEnough
+
+                if (
+                    likelyEyeButton &&
+                    (hasVisibilityHint || isButtonClass)
+                ) {
+
+                    if (clickNodeOrParent(candidate)) {
+
+                        candidate.recycle()
+                        ancestor.recycle()
+
+                        return true
+                    }
+                }
+
+                candidate.recycle()
             }
 
-            child.recycle()
+            val next = ancestor.parent
+
+            ancestor.recycle()
+
+            ancestor = next
+            level++
         }
 
-        return foundPassword
+        return false
     }
 
-    private fun inspectChildren(
-        parent: AccessibilityNodeInfo,
-        output: StringBuilder
-    ) {
+    private fun clickNodeOrParent(
+        node: AccessibilityNodeInfo
+    ): Boolean {
 
-        for (i in 0 until parent.childCount) {
+        var current: AccessibilityNodeInfo? = node
+        var level = 0
 
-            val child = parent.getChild(i) ?: continue
+        while (current != null && level < 4) {
 
-            output.append("\nElement $i\n")
+            if (
+                current.isClickable &&
+                current.isEnabled &&
+                current.isVisibleToUser
+            ) {
 
-            output.append("Class: ${child.className}\n")
+                val clicked = current.performAction(
+                    AccessibilityNodeInfo.ACTION_CLICK
+                )
 
-            output.append("Description: ${child.contentDescription}\n")
+                if (clicked) {
+                    current.recycle()
+                    return true
+                }
+            }
 
-            output.append("Resource ID: ${child.viewIdResourceName}\n")
+            val next = current.parent
 
-            output.append("Clickable: ${child.isClickable}\n")
+            current.recycle()
 
-            output.append("Focusable: ${child.isFocusable}\n")
-
-            output.append("Password: ${child.isPassword}\n")
-
-            output.append("Bounds: ${getBounds(child)}\n")
-
-            child.recycle()
+            current = next
+            level++
         }
+
+        return false
     }
 
-    private fun getBounds(node: AccessibilityNodeInfo): String {
-
-        val rect = Rect()
-
-        node.getBoundsInScreen(rect)
-
-        return "${rect.left},${rect.top},${rect.right},${rect.bottom}"
-    }
-
-    private fun saveLog(message: String) {
+    private fun log(message: String) {
 
         val prefs = getSharedPreferences(
             "eyex_diagnostics",
@@ -143,12 +260,15 @@ class EyeAccessibilityService : AccessibilityService() {
 
         val old = prefs.getString("log", "") ?: ""
 
-        val updated = (old + "\n" + message).takeLast(18000)
-
-        prefs.edit().putString("log", updated).apply()
+        prefs.edit()
+            .putString(
+                "log",
+                (old + "\n" + message).takeLast(5000)
+            )
+            .apply()
     }
 
     override fun onInterrupt() {
-        saveLog("ACCESSIBILITY SERVICE INTERRUPTED")
+        log("EyeX interrupted")
     }
 }
