@@ -4,58 +4,39 @@ import android.app.Activity
 import android.os.Bundle
 import android.content.Intent
 import android.provider.Settings
-import android.widget.Button
-import android.widget.LinearLayout
-import android.widget.TextView
+import android.widget.*
 import android.graphics.Color
 import android.view.Gravity
 
 class MainActivity : Activity() {
+
+    private lateinit var diagnostics: TextView
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
 
         val layout = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
-            gravity = Gravity.CENTER
-            setPadding(35, 35, 35, 35)
+            setPadding(25, 30, 25, 30)
             setBackgroundColor(Color.rgb(15, 20, 35))
         }
 
         val title = TextView(this).apply {
-            text = "👁️ EyeX"
-            textSize = 34f
-            setTextColor(Color.WHITE)
+            text = "👁️ EyeX 1.1"
+            textSize = 30f
             gravity = Gravity.CENTER
+            setTextColor(Color.WHITE)
         }
 
         val subtitle = TextView(this).apply {
-            text = "Automatic Password Visibility Controller"
+            text = "Diagnostic Detection Engine"
             textSize = 16f
-            setTextColor(Color.LTGRAY)
             gravity = Gravity.CENTER
+            setTextColor(Color.LTGRAY)
         }
 
-        val information = TextView(this).apply {
-            text = """
-                EyeX automatically activates accessible password visibility buttons.
-
-                • No keystroke recording
-                • No password storage
-                • No screenshots
-                • No internet permission
-                • No root required
-
-                Enable the Accessibility Service below to activate EyeX.
-            """.trimIndent()
-
-            textSize = 16f
-            setTextColor(Color.WHITE)
-            setPadding(0, 35, 0, 35)
-        }
-
-        val button = Button(this).apply {
-            text = "ENABLE EYEX SERVICE"
+        val enable = Button(this).apply {
+            text = "ACCESSIBILITY SETTINGS"
 
             setOnClickListener {
                 startActivity(
@@ -64,11 +45,66 @@ class MainActivity : Activity() {
             }
         }
 
+        val refresh = Button(this).apply {
+            text = "REFRESH DIAGNOSTICS"
+
+            setOnClickListener {
+                loadDiagnostics()
+            }
+        }
+
+        val clear = Button(this).apply {
+            text = "CLEAR DIAGNOSTICS"
+
+            setOnClickListener {
+                getSharedPreferences(
+                    "eyex_diagnostics",
+                    MODE_PRIVATE
+                ).edit().clear().apply()
+
+                loadDiagnostics()
+            }
+        }
+
+        diagnostics = TextView(this).apply {
+            textSize = 12f
+            setTextColor(Color.GREEN)
+            setPadding(10, 20, 10, 20)
+        }
+
+        val scroll = ScrollView(this).apply {
+            addView(diagnostics)
+        }
+
         layout.addView(title)
         layout.addView(subtitle)
-        layout.addView(information)
-        layout.addView(button)
+        layout.addView(enable)
+        layout.addView(refresh)
+        layout.addView(clear)
+        layout.addView(scroll)
 
         setContentView(layout)
+
+        loadDiagnostics()
+    }
+
+    private fun loadDiagnostics() {
+
+        val log = getSharedPreferences(
+            "eyex_diagnostics",
+            MODE_PRIVATE
+        ).getString("log", "")
+
+        diagnostics.text =
+            log?.takeIf { it.isNotEmpty() }
+                ?: "No diagnostic information yet.\n\nOpen a password screen to begin."
+    }
+
+    override fun onResume() {
+        super.onResume()
+
+        if (::diagnostics.isInitialized) {
+            loadDiagnostics()
+        }
     }
 }
