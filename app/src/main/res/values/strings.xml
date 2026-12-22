@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">EyeX</string>
+    <string name="service_description">Automatically activates accessible password visibility controls. Does not record or store passwords.</string>
+</resources>
